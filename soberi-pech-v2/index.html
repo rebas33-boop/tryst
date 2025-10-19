@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Собери печь — мини-веб-приложение (v2)</title>
+<meta name="description" content="Интерактивное мини-приложение: собери русскую печь по этапам и проверь тягу и тепловую карту." />
+<style>
+  :root{ --bg:#e3c49b; --ink:#3a1f0f; --line:#6a3415; --panel:#b46c35; --panel2:#d8b47b; --brick:#c75b2a; --accent:#d87f44; }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:Georgia,serif;background:var(--bg);color:var(--ink);overflow:auto}
+
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;background:var(--panel2);border-bottom:3px solid #9a6133;position:sticky;top:0;z-index:30}
+  header .title{font-size:22px;font-weight:700}
+  header .stage{font-size:18px;opacity:.95}
+  .btn{background:var(--accent);color:#fff;border:none;border-radius:8px;padding:10px 16px;font-size:16px;cursor:pointer}
+  .btn[disabled]{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+
+  #game{display:flex;flex-direction:column;min-height:calc(100vh - 60px)}
+  #stove-area{position:relative;flex:1;min-height:560px;background:#e8cda5;overflow:hidden}
+
+  /* Layers */
+  #stove-area .izba{position:absolute;inset:0;background:radial-gradient(120% 120% at 0% 100%, #efdcbd 0, #ead0ab 40%, #e2c69f 70%, #d7b88e 100%);z-index:0}
+  #stove-area .outline{position:absolute;left:120px;bottom:120px;width:560px;height:420px;border:6px solid #3a2a1a;border-radius:8px;background:#f0dbc1;z-index:1}
+  #stove-area .u-mouth{position:absolute;left:170px;bottom:160px;width:190px;height:120px;border:6px solid #3a2a1a;border-bottom-width:0;border-radius:190px 190px 0 0;background:#b38e6b;z-index:1}
+  #stove-area .chimney{position:absolute;left:400px;bottom:330px;width:70px;height:180px;border:6px solid #3a2a1a;background:#f0dbc1;border-radius:6px;z-index:1}
+
+  .steps{position:absolute;top:10px;left:12px;display:flex;gap:8px;z-index:5}
+  .chip{background:#f6e2bf;border:2px solid #97633b;border-radius:10px;padding:6px 10px;font-size:14px}
+  .chip.active{background:#ffd8a4}
+
+  .slot{position:absolute;border:2px dashed rgba(58,31,15,.45);border-radius:4px;background:rgba(199,91,42,.15);z-index:2}
+  .slot.filled{border-color:transparent;background:transparent}
+  .brick{position:absolute;width:84px;height:44px;background:var(--brick);border:2px solid var(--line);border-radius:6px;z-index:2}
+  .archPiece{position:absolute;background:var(--brick);border:2px solid var(--line);border-radius:24px 24px 6px 6px;z-index:2}
+  .damper{position:absolute;width:64px;height:48px;background:#c2a786;border:2px solid #4c3a21;border-radius:6px;box-shadow:inset -6px -6px 0 rgba(0,0,0,.1);z-index:2}
+  .pipe{position:absolute;width:70px;height:46px;background:#f0dbc1;border:2px solid #3a2a1a;border-radius:6px;z-index:2}
+  .ghost{position:absolute;pointer-events:none;opacity:.25;z-index:100}
+  .shake{animation:shake .25s linear}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+
+  /* heat */
+  #heatLayer{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0}
+  #airLayer{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0}
+
+  /* Inventory and tools dock */
+  #invbar{display:flex;gap:16px;justify-content:center;align-items:center;padding:8px 12px;background:rgba(0,0,0,.15);color:#fff;border-top:2px solid rgba(255,255,255,.45);font-weight:700}
+  #invbar .inv{display:flex;gap:6px;align-items:center}
+
+  #tooldock{display:flex;gap:14px;align-items:center;justify-content:center;padding:12px;min-height:84px;background:rgba(120,70,20,.92);border-top:3px solid #5c2a0f;overflow-x:auto;position:relative;z-index:20}
+  #tooldock .tool{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:120px;height:56px;background:var(--brick);border:3px solid #2f1609;box-shadow:0 2px 0 rgba(0,0,0,.25);border-radius:10px;color:#fff;font-weight:800;font-size:16px;text-transform:uppercase;cursor:grab}
+  #tooldock .tool.round{border-radius:22px 22px 10px 10px;height:56px;position:relative}
+  #tooldock .tool.small{min-width:90px;height:44px}
+
+  .speech{position:absolute;left:50%;transform:translateX(-50%);bottom:210px;background:#f4d8aa;border:2px solid var(--line);border-radius:10px;padding:10px 14px;font-size:16px;z-index:6;max-width:70%;text-align:center}
+  #draftHUD{position:absolute;top:12px;right:12px;padding:8px 12px;background:rgba(0,0,0,.25);color:#fff;border:2px solid rgba(255,255,255,.5);border-radius:8px;font-weight:700;z-index:5}
+
+  .stageOverlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:200}
+  .stageOverlay .box{background:#fff8ea;color:#3a1f0f;border:3px solid #8a5a2f;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:24px 28px;max-width:520px;text-align:center}
+  .stageOverlay h3{margin:0 0 10px 0;font-size:24px}
+  .stageOverlay p{margin:0 0 16px 0;font-size:16px}
+  .stageOverlay .btn{font-size:18px;padding:12px 18px}
+</style>
+</head>
+<body>
+  <header>
+    <div class="title">Собери печь</div>
+    <div class="stage" id="stageLabel">Этап 1: Фундамент</div>
+    <div class="row">
+      <button class="btn" id="btnPrev">Назад</button>
+      <button class="btn" id="btnHint">Подсказка</button>
+      <button class="btn" id="btnReset">Сбросить</button>
+      <button class="btn" id="btnNext" disabled style="visibility:hidden">Далее</button>
+    </div>
+  </header>
+
+  <div id="game">
+    <div id="stove-area">
+      <div class="izba"></div>
+      <div class="outline"></div>
+      <div class="u-mouth"></div>
+      <div class="chimney"></div>
+      <canvas id="heatLayer"></canvas>
+      <canvas id="airLayer"></canvas>
+
+      <div class="steps">
+        <div class="chip active" id="chip1">1 Фундамент</div>
+        <div class="chip" id="chip2">2 Горнило и устье</div>
+        <div class="chip" id="chip3">3 Задвижка и дымоход</div>
+        <div class="chip" id="chip4">4 Тяга и тепловая карта</div>
+      </div>
+
+      <div id="draftHUD">Тяга: —</div>
+      <div class="speech" id="speech">Перетащи 6 кирпичей на подсвеченный нижний ряд.</div>
+    </div>
+
+    <div id="invbar"></div>
+    <div id="tooldock"></div>
+
+    <div class="stageOverlay" id="stageOverlay">
+      <div class="box">
+        <h3>Этап завершён 🎉</h3>
+        <p id="stageDoneText">Ты правильно собрал этот шаг. Готов идти дальше?</p>
+        <button class="btn" id="overlayNext">Далее →</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const stageLabel = document.getElementById('stageLabel');
+const area = document.getElementById('stove-area');
+const speech = document.getElementById('speech');
+const nextBtn = document.getElementById('btnNext');
+const prevBtn = document.getElementById('btnPrev');
+const resetBtn = document.getElementById('btnReset');
+const hintBtn = document.getElementById('btnHint');
+const draftHUD = document.getElementById('draftHUD');
+const invbar = document.getElementById('invbar');
+const tools = document.getElementById('tooldock');
+const overlay = document.getElementById('stageOverlay');
+const overlayNext = document.getElementById('overlayNext');
+
+let stage = 1;
+let slots = [];
+let filled = 0;
+let heatCtx, airCtx, heatRAF = null; let typeMode='white'; let damperOpen=true;
+
+function clearStage(){
+  area.querySelectorAll('.slot,.brick,.ghost,.archPiece,.damper,.pipe').forEach(n=>n.remove());
+  tools.innerHTML=''; invbar.innerHTML='';
+  slots = []; filled = 0; nextBtn.disabled=true; nextBtn.style.visibility='hidden';
+  const heat=document.getElementById('heatLayer'); const air=document.getElementById('airLayer');
+  heat.style.opacity=0; air.style.opacity=0; if(heatRAF){ cancelAnimationFrame(heatRAF); heatRAF=null; }
+}
+function makeTool(cls, type, label){
+  const t = document.createElement('div');
+  t.className = 'tool ' + (cls||'');
+  t.draggable = true; t.dataset.type = type||'brick';
+  t.textContent = label || '🧱 Кирпич';
+  t.addEventListener('dragstart',e=>{ e.dataTransfer.setData('text/plain', t.dataset.type); });
+  t.addEventListener('touchstart', startTouchDrag);
+  tools.appendChild(t); return t;
+}
+function addSlot(x,y,w,h,type){
+  const s = document.createElement('div');
+  s.className='slot';
+  s.style.left = x+'px'; s.style.bottom = y+'px';
+  s.style.width = w+'px'; s.style.height = h+'px';
+  s.dataset.type = type || 'brick';
+  s.dataset.filled = '0';
+  area.appendChild(s); slots.push(s); return s;
+}
+function snapToSlot(mx,my,type){
+  for(const s of slots){
+    if(s.dataset.filled==='1') continue;
+    const r = s.getBoundingClientRect();
+    const ra = area.getBoundingClientRect();
+    const x = r.left - ra.left, y = r.top - ra.top;
+    const inside = mx> x && mx < x + r.width && my> y && my < y + r.height;
+    if(inside && (type===s.dataset.type)) return s;
+  }
+  return null;
+}
+function decInventory(type){
+  const span = document.querySelector(`[data-inv="${type}"]`); if(!span) return;
+  let v = parseInt(span.textContent||'0',10); v = Math.max(0, v-1); span.textContent = v;
+}
+function placeInSlot(slot){
+  const type = slot.dataset.type; let el;
+  if(type==='arch'){ el=document.createElement('div'); el.className='archPiece'; el.style.width=slot.style.width; el.style.height=slot.style.height; }
+  else if(type==='damper'){ el=document.createElement('div'); el.className='damper'; }
+  else if(type==='pipe'){ el=document.createElement('div'); el.className='pipe'; }
+  else { el=document.createElement('div'); el.className='brick'; el.style.width=slot.style.width; el.style.height=slot.style.height; }
+  const bottom = parseFloat(slot.style.bottom);
+  const aRect = area.getBoundingClientRect();
+  const top = aRect.height - bottom - parseFloat(slot.style.height);
+  el.style.left = slot.style.left; el.style.top = top+'px';
+  area.appendChild(el);
+  slot.classList.add('filled'); slot.dataset.filled='1';
+  const btn = tools.querySelector('.tool[data-type="'+type+'"]'); if(btn) btn.remove();
+  decInventory(type);
+  filled++; if(filled===slots.length) stageComplete();
+}
+function setInventory(items){
+  invbar.innerHTML = items.map(it=>`<div class="inv">${it.label}: <span data-inv="${it.type}">${it.count}</span></div>`).join('');
+}
+function shake(el){ el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+
+area.addEventListener('dragover',e=>e.preventDefault());
+area.addEventListener('drop', e=>{
+  e.preventDefault();
+  const type = e.dataTransfer.getData('text/plain');
+  const rect = area.getBoundingClientRect();
+  const mx = e.clientX - rect.left; const my = e.clientY - rect.top;
+  const slot = snapToSlot(mx,my,type);
+  if(slot){ placeInSlot(slot);} else { shake(area); if(stage>=2 && stage<=3){ showSmokeOnce(); } }
+});
+let dragEl=null; let ghost=null;
+function startTouchDrag(ev){
+  dragEl = ev.currentTarget; ev.preventDefault();
+  ghost = dragEl.cloneNode(true); ghost.classList.add('ghost');
+  document.body.appendChild(ghost);
+  moveGhost(ev.touches[0]);
+  window.addEventListener('touchmove', onTouchMove, {passive:false});
+  window.addEventListener('touchend', onTouchEnd, {once:true});
+}
+function moveGhost(touch){ ghost.style.left = (touch.clientX-42)+'px'; ghost.style.top = (touch.clientY-22)+'px'; }
+function onTouchMove(ev){ ev.preventDefault(); moveGhost(ev.touches[0]); }
+function onTouchEnd(ev){
+  const touch = ev.changedTouches[0];
+  const rect = area.getBoundingClientRect();
+  const mx = touch.clientX - rect.left; const my = touch.clientY - rect.top;
+  const type = dragEl.dataset.type;
+  const slot = snapToSlot(mx,my,type);
+  if(slot){ placeInSlot(slot);} else { shake(area); if(stage>=2 && stage<=3){ showSmokeOnce(); } }
+  ghost.remove(); dragEl=null; ghost=null;
+  window.removeEventListener('touchmove', onTouchMove);
+}
+
+function showSmokeOnce(){
+  const s = document.createElement('div');
+  s.style.cssText='position:absolute;left:230px;bottom:260px;width:40px;height:40px;border-radius:50%;background:rgba(100,100,100,.35);filter:blur(1px);opacity:.8;z-index:6;';
+  area.appendChild(s);
+  s.animate([{transform:'translateY(0) scale(.9)',opacity:.8},{transform:'translateY(-120px) scale(1.3)',opacity:0}],{duration:900,easing:'ease-out'}).onfinish=()=>s.remove();
+}
+
+function stageComplete(){ overlay.style.display='flex'; }
+function hideOverlay(){ overlay.style.display='none'; }
+overlayNext.addEventListener('click', ()=>{
+  hideOverlay();
+  if(stage===1) loadStage2();
+  else if(stage===2) loadStage3();
+  else if(stage===3) loadStage4();
+});
+
+function loadStage1(){
+  clearStage(); stage=1; stageLabel.textContent='Этап 1: Фундамент';
+  document.getElementById('chip1').classList.add('active');
+  document.getElementById('chip2').classList.remove('active');
+  document.getElementById('chip3').classList.remove('active');
+  document.getElementById('chip4').classList.remove('active');
+  speech.textContent='Перетащи 6 кирпичей на подсвеченный нижний ряд.';
+  const baseY=130, startX=140, w=84, h=44, gap=6;
+  for(let i=0;i<6;i++) addSlot(startX + i*(w+gap), baseY, w, h, 'brick');
+  for(let i=0;i<6;i++){ makeTool('', 'brick', '🧱 Кирпич'); }
+  setInventory([{type:'brick', label:'Кирпич', count:6}]);
+}
+function loadStage2(){
+  clearStage(); stage=2; stageLabel.textContent='Этап 2: Горнило и устье';
+  document.getElementById('chip1').classList.remove('active');
+  document.getElementById('chip2').classList.add('active');
+  document.getElementById('chip3').classList.remove('active');
+  document.getElementById('chip4').classList.remove('active');
+  speech.textContent='Собери арку устья: поставь опоры и замковый клин.';
+  addSlot(170, 210, 90, 36, 'brick');
+  addSlot(270, 210, 90, 36, 'brick');
+  addSlot(215, 250, 110, 42, 'arch');
+  makeTool('', 'brick', '🧱 Кирпич');
+  makeTool('', 'brick', '🧱 Кирпич');
+  makeTool('round', 'arch', '⛏ Клин');
+  setInventory([{type:'brick', label:'Кирпич', count:2},{type:'arch', label:'Клин', count:1}]);
+}
+function loadStage3(){
+  clearStage(); stage=3; stageLabel.textContent='Этап 3: Задвижка и дымоход';
+  document.getElementById('chip1').classList.remove('active');
+  document.getElementById('chip2').classList.remove('active');
+  document.getElementById('chip3').classList.add('active');
+  document.getElementById('chip4').classList.remove('active');
+  speech.textContent='Установи задвижку над устьем и два сегмента трубы.';
+  addSlot(240, 305, 64, 48, 'damper');
+  addSlot(400, 330, 70, 46, 'pipe');
+  addSlot(400, 380, 70, 46, 'pipe');
+  makeTool('', 'damper', '🔩 Задвижка');
+  makeTool('', 'pipe', '🧱 Труба');
+  makeTool('', 'pipe', '🧱 Труба');
+  setInventory([{type:'damper', label:'Задвижка', count:1},{type:'pipe', label:'Труба', count:2}]);
+}
+function loadStage4(){
+  clearStage(); stage=4; stageLabel.textContent='Этап 4: Тяга и тепловая карта';
+  document.getElementById('chip1').classList.remove('active');
+  document.getElementById('chip2').classList.remove('active');
+  document.getElementById('chip3').classList.remove('active');
+  document.getElementById('chip4').classList.add('active');
+  speech.textContent='Проверь тягу: открывай/закрывай задвижку и смотри, как меняется поток.';
+  const modes=[['white','По-белому'],['black','По-чёрному'],['dutch','Голландка'],['stove','Каменка'],['pot','Буржуйка']];
+  modes.forEach(([id,label])=>{
+    const b=document.createElement('button'); b.className='btn'; b.textContent=label; b.style.fontSize='14px';
+    b.addEventListener('click',()=>{ typeMode=id; startHeat(); updateDraftMeter(); });
+    tools.appendChild(b);
+  });
+  const damperBtn=document.createElement('button'); damperBtn.className='btn'; damperBtn.textContent='Задвижка: открыта';
+  damperBtn.addEventListener('click',()=>{ damperOpen=!damperOpen; damperBtn.textContent = 'Задвижка: '+(damperOpen?'открыта':'закрыта'); startHeat(); updateDraftMeter(); });
+  tools.appendChild(damperBtn);
+  const snap=document.createElement('button'); snap.className='btn'; snap.textContent='📸 Снимок тепловой карты';
+  snap.addEventListener('click', makeSnapshot);
+  tools.appendChild(snap);
+  startHeat(); updateDraftMeter();
+}
+
+nextBtn.addEventListener('click',()=>{
+  if(stage===1) loadStage2();
+  else if(stage===2) loadStage3();
+  else if(stage===3) loadStage4();
+  else if(stage===4){ alert('Финал: визуализация завершена.'); }
+});
+prevBtn.addEventListener('click',()=>{
+  if(stage===2) loadStage1();
+  else if(stage===3) loadStage2();
+  else if(stage===4) loadStage3();
+});
+resetBtn.addEventListener('click',()=>{
+  if(stage===1) loadStage1();
+  else if(stage===2) loadStage2();
+  else if(stage===3) loadStage3();
+  else if(stage===4) loadStage4();
+});
+hintBtn.addEventListener('click',()=>{
+  if(stage===1){ alert('Подсказка: выложи 6 кирпичей сплошным нижним рядом.'); }
+  else if(stage===2){ alert('Подсказка: две опоры по бокам проёма, сверху — замковый клин (закруглённый).'); }
+  else if(stage===3){ alert('Подсказка: поставь прямоугольную задвижку над устьем и два сегмента трубы вертикально.'); }
+  else { alert('Подсказка: переключай тип печи и положение задвижки — смотри разницу в потоке и прогреве.'); }
+});
+
+function startHeat(){
+  const heat = document.getElementById('heatLayer');
+  const air = document.getElementById('airLayer');
+  heat.width = area.clientWidth; heat.height = area.clientHeight;
+  air.width = area.clientWidth; air.height = area.clientHeight;
+  heatCtx = heat.getContext('2d'); airCtx = air.getContext('2d');
+  heat.style.opacity=1; air.style.opacity=1;
+  let t=0; if(heatRAF){ cancelAnimationFrame(heatRAF); }
+  (function loop(){ t+=0.02; drawHeat(t); drawAir(t); heatRAF=requestAnimationFrame(loop); })();
+}
+function drawHeat(t){
+  const ctx=heatCtx; const w=heatCtx.canvas.width; const h=heatCtx.canvas.height;
+  ctx.clearRect(0,0,w,h);
+  const cx=260, cy=h-220;
+  const grad=ctx.createRadialGradient(cx,cy,20, cx,cy,260);
+  grad.addColorStop(0,'rgba(255,80,0,0.6)');
+  grad.addColorStop(0.4,'rgba(255,150,0,0.35)');
+  grad.addColorStop(1,'rgba(255,200,100,0)');
+  ctx.fillStyle=grad; ctx.beginPath(); ctx.arc(cx,cy,280,0,Math.PI*2); ctx.fill();
+  ctx.globalAlpha=0.2+0.1*Math.sin(t*2);
+  ctx.fillStyle='rgba(255,120,0,0.5)'; ctx.beginPath(); ctx.arc(cx,cy,120+10*Math.sin(t*3),0,Math.PI*2); ctx.fill();
+  ctx.globalAlpha=1;
+  ctx.fillStyle='rgba(255,120,0,0.35)';
+  if(typeMode!=='black'){ ctx.fillRect(400, h-250, 60, 150); }
+  if(typeMode==='black'){
+    const g2=ctx.createRadialGradient(240,h-180,10, 240,h-180,300);
+    g2.addColorStop(0,'rgba(255,80,0,0.4)'); g2.addColorStop(1,'rgba(255,180,80,0)');
+    ctx.fillStyle=g2; ctx.beginPath(); ctx.arc(240,h-180,300,0,Math.PI*2); ctx.fill();
+  }
+}
+function drawAir(t){
+  const ctx=airCtx; const w=ctx.canvas.width; const h=ctx.canvas.height; ctx.clearRect(0,0,w,h);
+  if(!damperOpen){
+    ctx.fillStyle='rgba(120,120,120,0.5)';
+    for(let i=0;i<3;i++){ const y=h-220 - i*30 - (t*25%30); ctx.beginPath(); ctx.arc(240 + Math.sin(t*2+i)*10, y, 12, 0, Math.PI*2); ctx.fill(); }
+    return;
+  }
+  ctx.strokeStyle='rgba(255,255,255,0.7)'; ctx.lineWidth=2;
+  for(let i=0;i<4;i++){
+    const y=h-240 - i*30 - (t*30%30);
+    ctx.beginPath(); ctx.moveTo(430,y+10); ctx.lineTo(430,y); ctx.lineTo(440,y+5); ctx.moveTo(430,y); ctx.lineTo(420,y+5); ctx.stroke();
+  }
+}
+function updateDraftMeter(){
+  const mode=typeMode; let score= damperOpen? (mode==='black'?0.3:1.0) : 0.0;
+  let text = score===0? 'нет' : (score<0.6? 'слабая' : 'норма');
+  draftHUD.textContent = 'Тяга: '+text;
+}
+function makeSnapshot(){
+  const heat = document.getElementById('heatLayer');
+  const url = heat.toDataURL('image/png');
+  const a = document.createElement('a'); a.href = url; a.download = 'heatmap.png'; a.click();
+}
+
+(function init(){
+  try{
+    loadStage1();
+    updateDraftMeter();
+  }catch(err){
+    console.error('Init error', err);
+    const overlay=document.createElement('div');
+    overlay.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;justify-content:center;z-index:9999;font:18px/1.4 Georgia,serif;text-align:center;padding:20px';
+    overlay.innerHTML='Произошла ошибка инициализации.<br>Перезагрузите страницу.';
+    document.body.appendChild(overlay);
+  }
+})();
+</script>
+</body>
+</html>
